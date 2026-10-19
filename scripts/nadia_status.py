@@ -74,7 +74,33 @@ def get_children_rest(syn, parent_id, types=None):
     return children
 
 
-def check_project(syn, project_id):
+_SCHEMA_CACHE = {}
+
+
+def dataset_required_fields(syn, dataset_id, fallback_schema_uri):
+    """
+    Return (schema_label, required_fields) for a Dataset entity, read from the
+    schema bound to it. Unbound Datasets (e.g. created when only the GitHub raw
+    schema was reachable) are checked against `fallback_schema_uri`.
+    """
+    try:
+        info = syn.restGET(f"/entity/{dataset_id}/schema/binding").get("jsonSchemaVersionInfo", {})
+        schema_id = info["$id"].rsplit("/", 1)[-1]
+        label = schema_id
+    except Exception as e:
+        # Only a 404 means "not bound"; any other failure is reported, not
+        # silently checked against the fallback schema
+        if getattr(getattr(e, "response", None), "status_code", None) != 404:
+            raise
+        schema_id, label = fallback_schema_uri, f"{fallback_schema_uri} (not bound)"
+    if schema_id not in _SCHEMA_CACHE:
+        url = f"https://repo-prod.prod.sagebase.org/repo/v1/schema/type/registered/{schema_id}"
+        with urllib.request.urlopen(url, timeout=15) as resp:
+            _SCHEMA_CACHE[schema_id] = json.loads(resp.read().decode()).get("required", [])
+    return label, _SCHEMA_CACHE[schema_id]
+
+
+def check_project(syn, project_id, fallback_schema_uri):
     """Return a dict summarising annotation health for the project."""
     result = {
         "project_id": project_id,
@@ -95,7 +121,7 @@ def check_project(syn, project_id):
     ]
     REQUIRED_FILE = [
         "study", "assay", "species", "tumorType", "diagnosis",
-        "fileFormat", "resourceType", "resourceStatus",
+        "fileFormat", "resourceType",
         "specimenID", "individualID", "dataSubtype",
         "externalAccessionID", "externalRepository",
     ]
@@ -115,10 +141,23 @@ def check_project(syn, project_id):
         result["errors"].append(f"Project annotation read failed: {e}")
         return result
 
-    # Dataset entities
+    # Dataset entities — required fields come from the schema bound to each
+    # Dataset (PortalDatasetCandidate before approval, PortalDataset after),
+    # not from a list maintained here
     datasets = get_children_rest(syn, project_id, types=["dataset"])
     for ds in datasets:
-        result["datasets"].append({"name": ds["name"], "id": ds["id"]})
+        entry = {"name": ds["name"], "id": ds["id"], "schema": "", "missing": [],
+                 "resource_status": ""}
+        try:
+            schema_id, required = dataset_required_fields(syn, ds["id"], fallback_schema_uri)
+            dann = syn.restGET(f"/entity/{ds['id']}/annotations2").get("annotations", {})
+            entry["schema"] = schema_id
+            entry["resource_status"] = (ga(dann, "resourceStatus") or [""])[0]
+            entry["missing"] = [f for f in required
+                                if not ga(dann, f) or ga(dann, f) in ([""], [None])]
+        except Exception as e:
+            result["errors"].append(f"Dataset {ds['id']} check failed: {e}")
+        result["datasets"].append(entry)
 
     # Raw Data → subfolders → schema + sample files
     proj_children = get_children_rest(syn, project_id, types=["folder"])
@@ -159,7 +198,6 @@ def check_project(syn, project_id):
                         "id": fc["id"],
                         "missing": missing,
                         "assay": (ga(fa, "assay") or [""])[0],
-                        "resourceStatus": (ga(fa, "resourceStatus") or [""])[0],
                     })
                 except Exception:
                     pass
@@ -188,7 +226,11 @@ def format_status_comment(status):
     lines += ["", "### Dataset Entities"]
     if status["datasets"]:
         for ds in status["datasets"]:
-            lines.append(f"- `{ds['id']}`: {ds['name']}")
+            miss = ", ".join(ds.get("missing", [])) or "all present ✅"
+            lines.append(
+                f"- `{ds['id']}`: {ds['name']} — schema: `{ds.get('schema') or 'unknown'}`, "
+                f"resourceStatus: `{ds.get('resource_status', '')}`, required missing: {miss}"
+            )
     else:
         lines.append("- ❌ No Dataset entities found")
 
@@ -210,7 +252,6 @@ def format_status_comment(status):
             miss_str = ", ".join(fs["missing"]) if fs["missing"] else "all present ✅"
             lines.append(
                 f"- `{fs['name']}` — assay: `{fs['assay']}`, "
-                f"resourceStatus: `{fs['resourceStatus']}`, "
                 f"missing: {miss_str}"
             )
 
@@ -229,6 +270,7 @@ def main():
 
     token = os.environ.get("SYNAPSE_AUTH_TOKEN", "")
     syn   = synapseclient.login(authToken=token, silent=True)
+    dataset_schema_uri = load_config()["synapse"]["schema"]["dataset_schema_uri"]
 
     # Get issue body and extract project ID
     issue = github_request("GET", f"issues/{args.issue_number}")
@@ -240,7 +282,7 @@ def main():
             project_id = meta.get("synapse_project_id", "")
             if project_id:
                 print(f"Checking status of {project_id}...")
-                status  = check_project(syn, project_id)
+                status  = check_project(syn, project_id, dataset_schema_uri)
                 comment = format_status_comment(status)
                 github_request("POST", f"issues/{args.issue_number}/comments", {"body": comment})
                 print("Status comment posted.")
@@ -259,7 +301,7 @@ def main():
     project_id = m.group(1)
     print(f"Checking status of {project_id}...")
 
-    status  = check_project(syn, project_id)
+    status  = check_project(syn, project_id, dataset_schema_uri)
     comment = format_status_comment(status)
     github_request("POST", f"issues/{args.issue_number}/comments", {"body": comment})
     print("Status comment posted.")

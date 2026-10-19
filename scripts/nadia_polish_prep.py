@@ -226,42 +226,12 @@ uri_prefix = cfg['synapse']['schema']['uri_prefix']
 # e.g. 'rnaSeq' → 'rnaseqtemplate', 'proteomics' → 'proteomicstemplate'
 # Full list at: cfg['synapse']['schema']['metadata_dictionary_url']
 
+# Define schema_properties_from_json(), fetch_schema_properties() and
+# schema_required() by copying them verbatim from prompts/synapse_workflow.md
+# ("Step A2 — Fetch ALL schema property names"). That is the only definition —
+# do not write your own; it handles enums under anyOf/oneOf and on array items.
+
 schema_uri = f"{{uri_prefix}}{{template_name}}"
-r = httpx.get(
-    f'https://repo-prod.prod.sagebase.org/repo/v1/schema/type/registered/{{schema_uri}}',
-    timeout=30
-)
-schema = r.json()
-
-# Fetch ALL schema properties and their enum constraints
-def fetch_schema_properties(schema_uri):
-    url = f'https://repo-prod.prod.sagebase.org/repo/v1/schema/type/registered/{{schema_uri}}'
-    schema = httpx.get(url, timeout=15).json()
-    props = {{}}
-    def collect(obj):
-        if not isinstance(obj, dict):
-            return
-        required = set(obj.get('required', []))
-        for name, defn in obj.get('properties', {{}}).items():
-            if not isinstance(defn, dict):
-                continue
-            entry = {{'type': defn.get('type', 'string'), 'description': defn.get('description', ''),
-                      'required': name in required}}
-            # Enums may sit on the field, under anyOf/oneOf, or under 'items'
-            # for multivalued fields (diseaseFocus, dataType, cellType, ...)
-            for cand in [defn] + defn.get('anyOf', []) + defn.get('oneOf', []):
-                if not isinstance(cand, dict):
-                    continue
-                for node in (cand, cand.get('items', {{}})):
-                    if isinstance(node, dict) and 'enum' in node and 'enum' not in entry:
-                        entry['enum'] = node['enum']
-            props[name] = entry
-        for defs_key in ('definitions', '$defs'):
-            for d in obj.get(defs_key, {{}}).values():
-                collect(d)
-    collect(schema)
-    return props
-
 schema_props = fetch_schema_properties(schema_uri)
 # Use schema_props[field]['enum'] to validate values before writing
 # e.g. valid_assays = schema_props.get('assay', {{}}).get('enum', [])
@@ -322,10 +292,16 @@ Work through **every field** in the tables below. For each one:
 **Also check:**
 - `resourceStatus` should NOT be set on File entities — remove it if present
 - `filename` should NOT be a custom annotation on File entities — remove it if present
-- Dataset entity annotations are schema-driven: fetch `org.synapse.nf-portaldatasetcandidate` with
-  `fetch_schema_properties()` and check every property flagged `required` is set and enum-valid
-  (derivation rules: "Dataset Entity Annotations — Schema-Driven" in `prompts/synapse_workflow.md`).
-  Never add keys the schema does not define; `studyId` is set only at provisioning
+- Dataset entity annotations are schema-driven: fetch the schema bound to the Dataset
+  (`syn.restGET(f'/entity/{{dataset_id}}/schema/binding')` → `jsonSchemaVersionInfo.$id`, which
+  carries a version suffix, e.g. `org.synapse.nf-portaldataset-12.7.31`; pass it to
+  `fetch_schema_properties()` as is. `org.synapse.nf-portaldatasetcandidate-*` while pending review,
+  `org.synapse.nf-portaldataset-*` after approval) and check every property flagged `required`
+  is set and enum-valid (derivation rules: "Dataset Entity Annotations — Schema-Driven" in
+  `prompts/synapse_workflow.md`). Never add keys the schema does not define; `studyId` is set
+  only at provisioning. On an approved Dataset, edits only reach the portal after a new
+  snapshot is minted and re-pinned in the DatasetCollection — list such Datasets in your
+  summary instead of re-pinning them yourself
 - Dataset entity name must be descriptive: format `{{assay}} — {{cell/tissue type, condition}} ({{repo}} {{accession}})` — not just `GEO_GSE123456`
 - `fileFormat` must strip compression suffixes: `fastq.gz` → `fastq`, `txt.gz` → `txt`
 - `specimenID` and `individualID` must be unique per file — not the same value copied to all files
