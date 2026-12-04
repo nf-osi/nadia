@@ -65,6 +65,9 @@ synapse:
     # Registered schema that defines Dataset-entity annotations (see resolve_dataset_schema()
     # in prompts/synapse_workflow.md). Its properties and `required` list drive what NADIA writes.
     dataset_schema_uri: "org.synapse.nf-portaldatasetcandidate"
+    # Schema each Dataset entity is rebound to at approval (scripts/provision_approved_study.py),
+    # after studyId is set. Pending-review Datasets stay on dataset_schema_uri.
+    approved_dataset_schema_uri: "org.synapse.nf-portaldataset"
     # Fallback source when the Synapse schema registry is unreachable. Fetched schemas from
     # here are used for annotation only — they cannot be bound.
     raw_schema_base_url: "https://raw.githubusercontent.com/nf-osi/nf-metadata-dictionary/main/registered-json-schemas"

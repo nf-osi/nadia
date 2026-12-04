@@ -12,7 +12,11 @@ Two Synapse clients are used:
 
 Steps performed (all code, no LLM):
   1. Parse issue body to extract Synapse project ID and metadata
-  2. Update resourceStatus → 'approved' on: project and all Dataset entities (not files)
+  2. Update resourceStatus → 'approved' on: project and all Dataset entities (not files);
+     set studyId on each Dataset (title/creator only backfilled if absent), then rebind
+     each Dataset from PortalDatasetCandidate to PortalDataset
+     (synapse.schema.approved_dataset_schema_uri) and report validation.
+     --dry-run prints this step's changes and writes nothing.
   3. Add project to Studies source ProjectView (studies_source_view_id in config)
      → auto-populates the portal Studies MaterializedView (studies_table_id in config)
   4. Add project numeric ID to portal Files FileView (files_table_id in config) scope
@@ -28,6 +32,7 @@ Steps performed (all code, no LLM):
 
 Usage:
     python scripts/provision_approved_study.py --issue-number 42
+    python scripts/provision_approved_study.py --issue-number 42 --dry-run
 """
 import argparse
 import json
@@ -138,52 +143,188 @@ def update_resource_status(syn, entity_id, new_status="approved"):
     syn.restPUT(f"/entity/{entity_id}/annotations2", json.dumps(raw))
 
 
+def ann_values(ann, key):
+    """Non-empty values of an annotations2 entry ([] when absent or blank)."""
+    v = (ann.get(key) or {}).get("value", [])
+    v = v if isinstance(v, list) else [v]
+    return [x for x in v if x not in ("", None)]
+
+
+def plan_dataset_update(ann, project_id, ds_name, creator_fallback):
+    """
+    Return (new_ann, changes, missing) for one Dataset entity at approval.
+
+    Provisioning owns only resourceStatus and studyId. title and creator are
+    written at creation (PortalDatasetCandidate), so they are backfilled here
+    only when absent — never overwritten:
+      - title falls back to the Dataset entity name, not the publication title.
+        A shared publication title made every dataset in a project look the
+        same in the portal DatasetCollection.
+      - creator falls back to `creator_fallback`; an empty list is never written,
+        so a missing creator is reported instead of stored blank.
+
+    `changes` maps key -> (old_values, new_values); `missing` lists keys that
+    stay unset.
+    """
+    new_ann = dict(ann)
+    changes, missing = {}, []
+
+    def put(key, values):
+        old = ann_values(ann, key)
+        if old != values:
+            changes[key] = (old, values)
+        new_ann[key] = {"type": "STRING", "value": values}
+
+    put("resourceStatus", ["approved"])
+    put("studyId", [project_id])
+    if not ann_values(ann, "title") and ds_name:
+        put("title", [ds_name])
+    if not ann_values(ann, "creator"):
+        if creator_fallback:
+            put("creator", list(creator_fallback))
+        else:
+            missing.append("creator")
+    return new_ann, changes, missing
+
+
+def is_not_found(err):
+    """True if `err` is an HTTP 404 from Synapse."""
+    return getattr(getattr(err, "response", None), "status_code", None) == 404
+
+
+def current_binding(syn, entity_id):
+    """`$id` of the schema bound to the entity (e.g. 'org.synapse.nf-portaldataset-12.7.31'), or None."""
+    try:
+        info = syn.restGET(f"/entity/{entity_id}/schema/binding").get("jsonSchemaVersionInfo", {})
+    except Exception as e:
+        if is_not_found(e):
+            return None
+        raise
+    return info.get("$id")
+
+
+def is_result_for(result, schema_uri, etag):
+    """
+    True if a validation result describes the entity's current state under
+    `schema_uri`. Synapse keeps returning the previous result until it has
+    revalidated, so a result made against another schema (the candidate one) or
+    an older etag (before the annotation PUT) is stale. Any registered version
+    of `schema_uri` counts: the binding follows the latest version.
+    """
+    schema_seg = (result.get("schema$id") or "").rsplit("/", 1)[-1]
+    return (result.get("objectEtag") == etag
+            and re.fullmatch(re.escape(schema_uri) + r"(-\d+\.\d+\.\d+)?", schema_seg) is not None)
+
+
+def bind_and_validate(syn, entity_id, schema_uri, attempts=5, wait=3):
+    """
+    Bind `schema_uri` to the entity (replacing any existing binding) and return
+    a short validation summary. Synapse validates asynchronously, so poll until
+    a result for this schema and the entity's current etag appears, and report
+    the result as pending if none does.
+    """
+    import time
+    js = syn.service("json_schema")
+    js.bind_json_schema(schema_uri, entity_id)
+    for _ in range(attempts):
+        time.sleep(wait)
+        try:
+            etag = syn.restGET(f"/entity/{entity_id}")["etag"]
+            result = js.validate(entity_id)
+        except Exception:
+            continue
+        if not is_result_for(result, schema_uri, etag):
+            continue
+        if result.get("isValid"):
+            return "valid"
+        msgs = result.get("allValidationMessages") or [result.get("validationErrorMessage", "")]
+        # "|" would break the markdown table in the completion comment
+        return "invalid: " + "; ".join(m for m in msgs if m)[:300].replace("|", "/")
+    return "pending (no up-to-date validation result yet)"
+
+
 # ── Core provisioning steps ────────────────────────────────────────────────────
 
-def step1_update_resource_status(syn, project_id, metadata):
+def step1_update_resource_status(syn, project_id, metadata, approved_schema_uri, dry_run=False):
     """
-    Set resourceStatus=approved on the project and all Dataset entities.
-    Also ensures Dataset entities carry the portal-facing annotations
-    (studyId, title, creator) required for display in the Dataset Collection.
-    Files do not carry resourceStatus — it is a project-level annotation only.
-    """
-    updated = {"project": 0, "datasets": 0, "errors": 0}
+    Set resourceStatus=approved on the project and all Dataset entities, set
+    studyId on each Dataset, then rebind each Dataset from PortalDatasetCandidate
+    to PortalDataset (`approved_schema_uri`). The bind happens after studyId is
+    written, because PortalDataset requires studyId.
+    Files do not carry resourceStatus — it is a project/Dataset annotation only.
 
-    study_name  = metadata.get("study_name", "")
-    study_leads = metadata.get("study_leads", [])
+    With dry_run=True, print the planned changes and write nothing.
+    """
+    updated = {"project": 0, "datasets": 0, "errors": 0, "dataset_reports": []}
+
+    # creator backfill: issue metadata, then the project's studyLeads
+    creator_fallback = [s for s in metadata.get("study_leads", []) if s]
 
     # Project
     try:
-        update_resource_status(syn, project_id)
+        if dry_run:
+            proj_ann = syn.restGET(f"/entity/{project_id}/annotations2").get("annotations", {})
+            print(f"  [dry-run] Project {project_id}: resourceStatus "
+                  f"{ann_values(proj_ann, 'resourceStatus')} → ['approved']")
+        else:
+            update_resource_status(syn, project_id)
+            print(f"  Project {project_id}: resourceStatus → approved")
         updated["project"] = 1
-        print(f"  Project {project_id}: resourceStatus → approved")
     except Exception as e:
         print(f"  WARN: could not update project {project_id}: {e}", file=sys.stderr)
         updated["errors"] += 1
 
+    # Read separately so the fallback is available even if the project update failed
+    if not creator_fallback:
+        try:
+            proj_ann = syn.restGET(f"/entity/{project_id}/annotations2").get("annotations", {})
+            creator_fallback = ann_values(proj_ann, "studyLeads")
+        except Exception as e:
+            print(f"  WARN: could not read studyLeads from {project_id}: {e}", file=sys.stderr)
+
     # Dataset entities (direct children of the project)
     datasets = get_children_rest(syn, project_id, types=["dataset"])
     for ds in datasets:
+        report = {"id": ds["id"], "name": ds.get("name", ""), "missing": [],
+                  "binding": "", "validation": ""}
         try:
-            # Use the Dataset entity's own name as the title so that each dataset
-            # gets a distinct, accession-specific title in the DatasetCollection.
-            # (Setting title=study_name made every dataset show the same publication
-            # title in the portal.)
-            ds_entity = syn.restGET(f"/entity/{ds['id']}")
-            ds_name = ds_entity.get("name", study_name)
-
             raw = syn.restGET(f"/entity/{ds['id']}/annotations2")
-            ann = raw.get("annotations", {})
-            ann["resourceStatus"] = {"type": "STRING", "value": ["approved"]}
-            ann["studyId"]  = {"type": "STRING", "value": [project_id]}
-            ann["title"]    = {"type": "STRING", "value": [ds_name]}
-            ann["creator"]  = {"type": "STRING", "value": study_leads}
-            raw["annotations"] = ann
-            syn.restPUT(f"/entity/{ds['id']}/annotations2", json.dumps(raw))
+            new_ann, changes, missing = plan_dataset_update(
+                raw.get("annotations", {}), project_id, ds.get("name", ""), creator_fallback
+            )
+            report["missing"] = missing
+            for key, (old, new) in changes.items():
+                print(f"  {'[dry-run] ' if dry_run else ''}Dataset {ds['id']}: "
+                      f"{key} {old} → {new}")
+            if missing:
+                print(f"  WARN: dataset {ds['id']}: no value for {missing} — left unset",
+                      file=sys.stderr)
+
+            if dry_run:
+                bound = current_binding(syn, ds["id"]) or "none"
+                report["binding"] = f"would rebind {bound} → {approved_schema_uri}"
+                print(f"  [dry-run] Dataset {ds['id']}: schema binding "
+                      f"{bound} → {approved_schema_uri}")
+            else:
+                if changes:
+                    raw["annotations"] = new_ann
+                    syn.restPUT(f"/entity/{ds['id']}/annotations2", json.dumps(raw))
+                try:
+                    report["validation"] = bind_and_validate(syn, ds["id"], approved_schema_uri)
+                    report["binding"] = approved_schema_uri
+                    print(f"  Dataset {ds['id']}: bound {approved_schema_uri} — "
+                          f"{report['validation']}")
+                except Exception as e:
+                    report["binding"] = f"failed: {e}"
+                    print(f"  WARN: could not bind {approved_schema_uri} to {ds['id']}: {e}",
+                          file=sys.stderr)
+                    updated["errors"] += 1
             updated["datasets"] += 1
         except Exception as e:
+            report["binding"] = report["binding"] or f"failed: {e}"
             print(f"  WARN: dataset {ds['id']}: {e}", file=sys.stderr)
             updated["errors"] += 1
+        updated["dataset_reports"].append(report)
 
     return updated
 
@@ -718,9 +859,24 @@ def post_success_comment(issue_number, project_id, stats,
     def status_icon(ok):
         return "✅" if ok else "⚠️ manual step needed"
 
-    body_parts = [
-        "## ✅ Provisioning Complete\n",
-        "The study has been provisioned to the NF Data Portal.\n",
+    # Step 1 errors (a project/Dataset annotation or schema bind failed) leave the
+    # issue open: the run exits non-zero, and a closed issue saying "complete"
+    # would contradict the workflow's failure comment
+    has_errors = bool(stats["errors"])
+    if has_errors:
+        heading = [
+            "## ⚠️ Provisioning Completed With Errors\n",
+            "The remaining steps ran, but Step 1 reported errors (see the tables below and the "
+            "run logs). This issue stays open: fix the errors, then remove and re-apply the "
+            "`approved` label to re-run provisioning, or finish the step manually in Synapse.\n",
+        ]
+    else:
+        heading = [
+            "## ✅ Provisioning Complete\n",
+            "The study has been provisioned to the NF Data Portal.\n",
+        ]
+
+    body_parts = heading + [
         "| Step | Result |",
         "|------|--------|",
         f"| `resourceStatus` → `approved` | ✅ Project + {stats['datasets']} dataset(s) |",
@@ -734,17 +890,33 @@ def post_success_comment(issue_number, project_id, stats,
         f"| NADIA state table updated | {status_icon(state_updated)} |",
         f"| Errors | {'⚠️ ' + str(stats['errors']) if stats['errors'] else '✅ None'} |",
         "",
-        f"**Synapse project:** [{project_id}]({synapse_url})\n",
-        "The study should now appear in the NF Data Portal. "
-        "If the portal does not reflect the change within 24 hours, please ping the data infrastructure team.",
     ]
+    if stats.get("dataset_reports"):
+        body_parts += [
+            "### Dataset schema binding\n",
+            "| Dataset | Schema | Validation | Unset |",
+            "|---------|--------|------------|-------|",
+        ]
+        for r in stats["dataset_reports"]:
+            body_parts.append(
+                f"| `{r['id']}` {r['name']} | {r['binding'] or '—'} | "
+                f"{r['validation'] or '—'} | {', '.join(r['missing']) or '—'} |"
+            )
+        body_parts.append("")
+    body_parts.append(f"**Synapse project:** [{project_id}]({synapse_url})\n")
+    if not has_errors:
+        body_parts.append(
+            "The study should now appear in the NF Data Portal. "
+            "If the portal does not reflect the change within 24 hours, please ping the data infrastructure team."
+        )
     body = "\n".join(body_parts)
     try:
         github_request("POST", f"issues/{issue_number}/comments", {"body": body})
-        github_request("PATCH", f"issues/{issue_number}", {
-            "state": "closed",
-            "state_reason": "completed",
-        })
+        if not has_errors:
+            github_request("PATCH", f"issues/{issue_number}", {
+                "state": "closed",
+                "state_reason": "completed",
+            })
     except Exception as e:
         print(f"  WARN: could not post completion comment: {e}", file=sys.stderr)
 
@@ -774,6 +946,9 @@ def post_failure_comment(issue_number, project_id, error_msg):
 def main():
     parser = argparse.ArgumentParser(description="Provision an approved NADIA study")
     parser.add_argument("--issue-number", required=True, type=int)
+    parser.add_argument("--dry-run", action="store_true",
+                        help="Print the Step 1 annotation/binding changes and exit; "
+                             "write nothing to Synapse or GitHub")
     args = parser.parse_args()
 
     issue_number = args.issue_number
@@ -786,6 +961,18 @@ def main():
     long_text_table_id      = dedup["long_text_table_id"]
     publications_table_id   = dedup["publications_table_id"]
     dataset_collection_id   = dedup["dataset_collection_id"]
+    approved_schema_uri     = cfg["synapse"]["schema"]["approved_dataset_schema_uri"]
+
+    if args.dry_run:
+        # Read-only: either token can read the project
+        token = os.environ.get("SERVICE_TOKEN") or os.environ.get("SYNAPSE_AUTH_TOKEN", "")
+        syn = synapseclient.login(authToken=token, silent=True)
+        metadata = parse_nadia_metadata(get_issue_body(issue_number)[0])
+        print(f"\n[dry-run] Step 1 for {metadata['synapse_project_id']}:")
+        step1_update_resource_status(
+            syn, metadata["synapse_project_id"], metadata, approved_schema_uri, dry_run=True
+        )
+        return
 
     # Two Synapse clients: portal token for portal assets, NADIA token for state tables
     print("Connecting to Synapse (portal account)...")
@@ -814,10 +1001,10 @@ def main():
     print(f"  Project: {project_id}")
     print(f"  Accessions: {accessions}")
 
-    # Step 1 — Update resourceStatus on project, datasets, files
-    print("\nStep 1: Updating resourceStatus → approved...")
+    # Step 1 — resourceStatus on project + datasets, studyId, rebind to PortalDataset
+    print("\nStep 1: Updating resourceStatus → approved and rebinding Dataset schema...")
     try:
-        stats = step1_update_resource_status(syn_portal, project_id, metadata)
+        stats = step1_update_resource_status(syn_portal, project_id, metadata, approved_schema_uri)
         print(f"  Done: project={stats['project']}, datasets={stats['datasets']}, "
               f"errors={stats['errors']}")
     except Exception as e:
