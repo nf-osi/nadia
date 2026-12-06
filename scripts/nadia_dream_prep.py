@@ -349,11 +349,22 @@ Good targets include:
 lists anywhere — vocabularies come from the NF metadata dictionary schemas at
 runtime, and changes to them go through the dictionary's own review process.
 
-### Step 4 — Create a pull request
+### Step 4 — Create a pull request (only if you made real changes)
 
-After making changes:
+**Do not open no-op pull requests.** If this week produced no intentional file
+changes — no skill-file entries, no instruction edits — then do NOT create a
+branch, an empty commit, or a PR. A stream of no-op "no actionable signal" PRs
+floods the review queue and is explicitly unwanted (issue #370). Instead, state
+in your final message that the window had no actionable signal and that no PR
+was opened, and stop. There is nothing to commit. (A week can still be
+non-trivial even with zero `/nadia fix:` signals — e.g. in-window feedback on
+NADIA's own process on a non study-review issue — so decide "no-op" by whether
+you actually changed a file, not by the four signal counters alone.)
+
+Only once you have staged at least one intentional file change, proceed:
 1. Create a new git branch: `{branch_name}`
-2. Stage and commit all modified files with a descriptive message
+2. Stage and commit the modified files with a descriptive message (commit only
+   the files you intentionally changed — do not stage unrelated files)
 3. Push the branch and open a PR to `main` with:
    - Title: `[NADIA Dream] Weekly self-improvement {today}`
    - Body: structured summary covering:
@@ -362,14 +373,17 @@ After making changes:
      - What was changed in instructions and why
      - Any vocabulary gaps that need DCC attention (do NOT change config for these —
        flag them in the PR body for human review)
+4. Request a review so the PR is not left unassigned: add the data-manager team
+   as a reviewer with `gh pr create --reviewer nf-osi/dcc-team` (fall back to
+   `gh pr edit <n> --add-assignee @me` if the team cannot be requested).
+5. Supersede the previous week's open Dream PR if one is still open: find it with
+   `gh pr list --state open --search "[NADIA Dream] in:title"`, carry any of its
+   still-relevant changes into this PR, then close it with a comment pointing to
+   the new PR so stale self-improvement PRs do not accumulate (issue #370).
 
 Use the `git` and `gh` CLI tools for this. The `GITHUB_TOKEN` is available.
 
-If no actionable signal was found this week, create a PR with a brief note
-explaining that no changes were needed and why.
-
-Work in the repository root (`$AGENT_REPO_ROOT`). Commit only files you
-intentionally changed — do not stage unrelated files.
+Work in the repository root (`$AGENT_REPO_ROOT`).
 """
 
     prompt_path = os.path.join(workspace_dir, "nadia_dream_prompt.md")
