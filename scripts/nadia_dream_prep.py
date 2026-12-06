@@ -374,8 +374,13 @@ Only once you have staged at least one intentional file change, proceed:
      - Any vocabulary gaps that need DCC attention (do NOT change config for these —
        flag them in the PR body for human review)
 4. Request a review so the PR is not left unassigned: add the data-manager team
-   as a reviewer with `gh pr create --reviewer nf-osi/dcc-team` (fall back to
-   `gh pr edit <n> --add-assignee @me` if the team cannot be requested).
+   as a reviewer with `gh pr create --reviewer nf-osi/dcc-team`. NOTE: the
+   default Actions `GITHUB_TOKEN` is an App installation token, and GitHub
+   rejects both `--reviewer <team>` and `--add-assignee @me` for App tokens
+   (requires a user token / PAT). If the request fails, do not keep retrying —
+   state in the PR body that a reviewer still needs to be assigned manually
+   (or that a PAT needs to be configured for the Dream workflow) so the PR is
+   not silently left unrequested.
 5. Supersede the previous week's open Dream PR if one is still open: find it with
    `gh pr list --state open --search "[NADIA Dream] in:title"`, carry any of its
    still-relevant changes into this PR, then close it with a comment pointing to
