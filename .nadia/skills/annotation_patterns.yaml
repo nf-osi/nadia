@@ -11,6 +11,9 @@
 #   source:    "fix" (human correction) | "confirmed" (human approved without changes)
 #   issues:    list of GitHub issue numbers that informed this rule
 #   added:     ISO date this entry was created or last updated
+#
+# Last Dream review: 2026-12-13 — no learning signal (0 fixes, 0 status reports,
+# 0 approvals, 0 vocabulary gaps); no entries added, updated, or removed.
 
 patterns:
 
