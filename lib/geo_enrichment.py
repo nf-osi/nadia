@@ -141,33 +141,6 @@ def _file_record(row: dict, raw_run: dict) -> dict:
     }
 
 
-def parse_geo_contributor(raw: str) -> str:
-    """GEO `!Series_contributor` is `First,Middle,Last` → `First Middle Last` (Standard 3)."""
-    parts = [p.strip() for p in raw.split(',')]
-    return ' '.join(p for p in parts if p)
-
-
-def fetch_geo_contributors(gse: str, timeout: int = 30, http=None) -> list[str] | None:
-    """
-    Contributors in `Firstname Lastname` order, or None if the SOFT fetch fails.
-    geo_synapse's own parser reads the field as `Last,,First` and reverses every
-    name, so NADIA re-reads it here.
-    """
-    if http is None:
-        import httpx as http
-    try:
-        resp = http.get('https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi',
-                        params={'acc': gse, 'targ': 'self', 'form': 'text', 'view': 'brief'},
-                        timeout=timeout)
-        if resp.status_code != 200:
-            return None
-    except Exception:
-        return None
-    names = [parse_geo_contributor(line.split(' = ', 1)[1])
-             for line in resp.text.splitlines() if line.startswith('!Series_contributor = ')]
-    return [n for n in names if n]
-
-
 def _source_rows_from_frame(metadata_df) -> list[dict]:
     """geo_synapse reads source accessions from a CSV; round-trip the frame through one."""
     if metadata_df is None or metadata_df.empty:
@@ -216,11 +189,6 @@ def collect_geo_dataset(accession: str, *, workers: int = 8, timeout: int = 30,
         else:
             metadata_df = geo.combine_metadata_frames(geo.extract_geo_metadata(accession))
             series_meta = dict(geo.fetch_geo_series_metadata(accession, timeout=timeout))
-            contributors = fetch_geo_contributors(accession, timeout=timeout)
-            if contributors is not None:
-                series_meta['contributors'] = contributors
-            else:
-                series_meta.pop('contributors', None)   # never pass on reversed names
             source_rows = _source_rows_from_frame(metadata_df)
 
         rows, errors = (ena.build_rows(source_rows, workers=workers, timeout=timeout)

@@ -38,7 +38,7 @@ def stub(monkeypatch):
         srp_rows=[],
         suppl_only=[], series_suppl=[SUPPL],
         series_meta={"title": "GEO title", "nsamples": 2, "is_public": True,
-                     "srp": "SRP9", "contributors": ["Reversed Name"], "pubmed_ids": ["123"]},
+                     "srp": "SRP9", "contributors": ["Iman Osman"], "pubmed_ids": ["123"]},
         source_rows=[{"sample_id": "GSM1", "source_type": "gsm", "source_value": "GSM1"},
                      {"sample_id": "GSM2", "source_type": "gsm", "source_value": "GSM2"}],
         calls=[],
@@ -82,7 +82,6 @@ def stub(monkeypatch):
     monkeypatch.setattr(ge, "fetch_ena_raw_run_fields", lambda runs, timeout=30: {
         "SRR1": {"instrument_model": "Illumina NovaSeq X Plus", "scientific_name": "Homo sapiens"},
         "SRR2": {"instrument_model": "Illumina NovaSeq X Plus", "scientific_name": "Homo sapiens"}})
-    monkeypatch.setattr(ge, "fetch_geo_contributors", lambda gse, timeout=30: ["Iman Osman"])
     return s
 
 
@@ -116,17 +115,10 @@ def test_series_supplementary_can_be_left_out(stub):
     assert all(f["kind"] == "sra_fastq" for f in r["files"])
 
 
-def test_contributors_are_re_read_in_first_last_order(stub):
+def test_geo_contributors_pass_through_as_creator_fallback(stub):
     r = ge.collect_geo_dataset("GSE1")
     assert r["series"]["contributors"] == ["Iman Osman"]
     assert r["dataset_candidates"]["creator_fallback"] == ["Iman Osman"]
-
-
-def test_reversed_contributors_are_dropped_when_soft_fetch_fails(stub, monkeypatch):
-    monkeypatch.setattr(ge, "fetch_geo_contributors", lambda gse, timeout=30: None)
-    r = ge.collect_geo_dataset("GSE1")
-    assert "contributors" not in r["series"]
-    assert "creator_fallback" not in r["dataset_candidates"]
 
 
 def test_dataset_candidates_skip_title_creator_and_individual_count(stub):
@@ -194,11 +186,6 @@ def test_varying_sample_fields_flags_per_sample_values(stub):
     assert "run_accession" not in varying and "species" not in varying
 
 
-def test_parse_geo_contributor():
-    assert ge.parse_geo_contributor("Iman,,Osman") == "Iman Osman"
-    assert ge.parse_geo_contributor("Nancy,J,Ratner") == "Nancy J Ratner"
-
-
 class FakeResp:
     def __init__(self, code, payload=None, text=""):
         self.status_code, self._payload, self.text = code, payload, text
@@ -237,16 +224,6 @@ def test_fetch_ena_raw_run_fields_retries_then_gives_up(monkeypatch):
     assert len(attempts) == 3
 
 
-def test_fetch_geo_contributors_parses_soft():
-    class Http:
-        @staticmethod
-        def get(url, params, timeout):
-            return FakeResp(200, text="!Series_title = T\n!Series_contributor = Iman,,Osman\n"
-                                      "!Series_contributor = Raymond,,Lo\n")
-
-    assert ge.fetch_geo_contributors("GSE1", http=Http) == ["Iman Osman", "Raymond Lo"]
-
-
 def test_geo_synapse_contract():
     """When the real package is installed, every function this module calls exists."""
     pytest.importorskip("geo_synapse")
@@ -262,3 +239,11 @@ def test_geo_synapse_contract():
         m = importlib.import_module(f"geo_synapse.{mod}")
         for n in names:
             assert callable(getattr(m, n)), f"geo_synapse.{mod}.{n}"
+
+
+def test_pinned_geo_synapse_parses_contributors_first_name_first():
+    """The creator fallback relies on sagebio-ada/geo_dataset_creation#12 being in the pin."""
+    pytest.importorskip("geo_synapse")
+    from geo_synapse.geo import _parse_geo_contributor
+    assert _parse_geo_contributor("Iman,,Osman") == "Iman Osman"
+    assert _parse_geo_contributor("Lai,M,Wu") == "Lai M Wu"
