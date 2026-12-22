@@ -1,7 +1,0 @@
-# Optional: geo_synapse, used by lib/geo_enrichment.py for GEO / SRA datasets.
-# Kept out of requirements.txt because the repository is private. Workflows install
-# it with the GEO_SYNAPSE_TOKEN secret and continue without it when that fails;
-# NADIA then uses the prompts/repo_apis.md GEO path.
-# Pinned to a commit: lib/geo_enrichment.py calls geo_synapse.geo_ftp._parse_series_suppl
-# (private) and tests/test_geo_enrichment.py::test_geo_synapse_contract checks the API.
-geo-synapse @ git+https://github.com/sagebio-ada/geo_dataset_creation@3486fbc29c89a58a7bdf97fc16c1991b200067b7

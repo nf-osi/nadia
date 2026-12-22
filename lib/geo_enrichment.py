@@ -12,9 +12,9 @@ hands the results back in NADIA's shapes. It is READ-ONLY: it never calls a
 Synapse write, never sets ACLs, never calls an LLM. Entity creation, schema-driven
 annotation and Dataset annotation stay in NADIA (prompts/synapse_workflow.md).
 
-geo_synapse is an optional dependency. When it is not installed,
-`collect_geo_dataset()` returns None and the caller uses the existing
-`get_file_list_geo()` path from prompts/repo_apis.md.
+geo_synapse is installed from lib/requirements.txt. If it cannot be imported
+(e.g. a local setup without it), `collect_geo_dataset()` returns None and the
+caller uses the existing `get_file_list_geo()` path from prompts/repo_apis.md.
 
 Usage:
     import sys, os

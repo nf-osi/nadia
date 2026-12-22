@@ -101,21 +101,6 @@ jobs:
         if: steps.parse.outputs.command == 'fix'
         run: pip install -r lib/requirements.txt
 
-      - name: Install geo_synapse (optional, for GEO/SRA datasets)
-        if: steps.parse.outputs.command == 'fix'
-        # Private repo: needs a GEO_SYNAPSE_TOKEN secret with read access to
-        # sagebio-ada/geo_dataset_creation. Without it NADIA uses its built-in GEO path.
-        continue-on-error: true
-        env:
-          GEO_SYNAPSE_TOKEN: ${{ secrets.GEO_SYNAPSE_TOKEN }}
-        run: |
-          if [ -z "$GEO_SYNAPSE_TOKEN" ]; then
-            echo "GEO_SYNAPSE_TOKEN not set; skipping geo_synapse"; exit 0
-          fi
-          git config --global url."https://x-access-token:${GEO_SYNAPSE_TOKEN}@github.com/sagebio-ada/".insteadOf "https://github.com/sagebio-ada/"
-          pip install -r lib/requirements-geo.txt || echo "::warning::geo_synapse install failed; using built-in GEO path"
-          git config --global --unset-all url."https://x-access-token:${GEO_SYNAPSE_TOKEN}@github.com/sagebio-ada/".insteadOf || true
-
       - name: Install Claude Code CLI
         if: steps.parse.outputs.command == 'fix'
         run: |

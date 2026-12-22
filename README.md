@@ -123,11 +123,7 @@ Each discovered publication becomes one Synapse project:
 pip install -r lib/requirements.txt
 ```
 
-Optional, for richer GEO/SRA datasets (`prompts/geo_dataset_creation.md`): install [geo_synapse](https://github.com/sagebio-ada/geo_dataset_creation). The repository is private, so in GitHub Actions this needs a `GEO_SYNAPSE_TOKEN` secret with read access. Without it, NADIA uses its built-in GEO path.
-
-```bash
-pip install -r lib/requirements-geo.txt
-```
+`lib/requirements.txt` includes [geo_synapse](https://github.com/sagebio-ada/geo_dataset_creation), used for GEO/SRA datasets (`prompts/geo_dataset_creation.md`).
 
 ### Environment variables
 
