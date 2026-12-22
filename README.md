@@ -94,6 +94,7 @@ Each discovered publication becomes one Synapse project:
 ├── lib/
 │   ├── synapse_login.py   Synapse authentication helper
 │   ├── state_bootstrap.py Creates/retrieves agent state tables in Synapse
+│   ├── geo_enrichment.py  GEO/SRA file + per-sample metadata via geo_synapse (read-only)
 │   ├── keywords.yaml      Disease domain search terms and PubMed MeSH query
 │   ├── nf_keywords.yaml   Legacy NF/SWN search terms (superseded by keywords.yaml)
 │   └── settings.yaml      Runtime configuration
@@ -120,6 +121,12 @@ Each discovered publication becomes one Synapse project:
 
 ```bash
 pip install -r lib/requirements.txt
+```
+
+Optional, for richer GEO/SRA datasets (`prompts/geo_dataset_creation.md`): install [geo_synapse](https://github.com/sagebio-ada/geo_dataset_creation). The repository is private, so in GitHub Actions this needs a `GEO_SYNAPSE_TOKEN` secret with read access. Without it, NADIA uses its built-in GEO path.
+
+```bash
+pip install -r lib/requirements-geo.txt
 ```
 
 ### Environment variables

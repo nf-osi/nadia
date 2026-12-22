@@ -90,6 +90,8 @@ def sanitize_entity_name(filename):
 
 Most GEO series have supplementary processed files AND raw reads in SRA. Enumerate both.
 
+> **Use `collect_geo_dataset()` first** (`lib/geo_enrichment.py`, described in `prompts/geo_dataset_creation.md`). It enumerates both kinds of file, with sizes, md5s and per-sample metadata, and handles the cases the code below misses: GSM records without runs (SRP retry) and array series with only per-sample CEL/IDAT files. The code below is the fallback, for when it returns `None` (geo_synapse not installed), an error, or no files.
+
 ### GEO per-sample supplementary file URLs (arrays, IDAT, CEL)
 
 For array studies (Affymetrix, Illumina EPIC, etc.) that store per-sample supplementary files at the GSM level, construct the URL using this exact formula:
@@ -226,6 +228,8 @@ def get_sra_run_fastq_urls(srr: str) -> list[tuple[str, str]]:
 ---
 
 ## SRA (Standalone, Not via GEO)
+
+> For SRP/ERP/DRP study accessions, use `collect_geo_dataset()` first (`prompts/geo_dataset_creation.md`); the function below is the fallback.
 
 ```python
 def get_file_list_sra(sra_study_accession: str) -> list[tuple[str, str]]:

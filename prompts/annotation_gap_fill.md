@@ -245,7 +245,9 @@ def fetch_ena_sample_xml(sample_accession: str) -> dict:
 
 ### GEO GSM characteristics (per-sample)
 
-Already fetched in `fetch_geo_full_soft()` — re-read from `raw_metadata['geo_samples']`:
+**If `{WORKSPACE_DIR}/geo_{accession}.json` exists** (`collect_geo_dataset()` output, `prompts/geo_dataset_creation.md`), read it first. Each `files[]` record is already mapped to its GSM (`sample_id`) and carries that sample's GSM characteristics, BioSample attributes (`sample_metadata`) and verbatim ENA run fields (`raw_run`). No file-to-GSM mapping is needed. These values are raw strings, so enum-validate them as for any Tier 1 source.
+
+Otherwise, already fetched in `fetch_geo_full_soft()` — re-read from `raw_metadata['geo_samples']`:
 ```python
 # Each GSM maps to a characteristics dict parsed from !Sample_characteristics_ch1 lines
 # Example keys: 'genotype', 'tissue', 'treatment', 'age', 'sex', 'cell type', 'passage', etc.

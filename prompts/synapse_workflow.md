@@ -24,6 +24,8 @@ This file contains the detailed Synapse entity creation steps, annotation vocabu
 
 ### Step 1 — Create the files folder and populate it
 
+> **GEO series (`GSE…`) and SRA studies (`SRP…`/`ERP…`/`DRP…`):** read `prompts/geo_dataset_creation.md` first. `collect_geo_dataset()` gives every file's URL, size, md5 and per-sample metadata in one call, and feeds Steps B–D and Step 3 below. Use the generic code here only when it returns `None`, an error or no files.
+
 **Always set `contentSize` on external file entities.** Without it the portal shows "Unknown" for every file size and the dataset reports incorrect total size. Use the file service endpoint to create the handle with size before storing the entity.
 
 ```python
@@ -37,7 +39,8 @@ files_folder = syn.store(Folder(
 
 def create_external_file_with_size(syn, name: str, parent_id: str, url: str,
                                     size_bytes: int | None = None,
-                                    content_type: str = 'application/octet-stream') -> str:
+                                    content_type: str = 'application/octet-stream',
+                                    md5: str | None = None) -> str:
     """
     Create a Synapse File entity pointing to an external URL, with contentSize set.
     Returns the new entity ID.
@@ -65,6 +68,8 @@ def create_external_file_with_size(syn, name: str, parent_id: str, url: str,
     }
     if size_bytes is not None:
         handle_body['contentSize'] = size_bytes
+    if md5:                                   # ENA fastq_md5 (geo_enrichment file records)
+        handle_body['contentMd5'] = md5
 
     resp = httpx.post(
         f'{file_service}/externalFileHandle',
@@ -247,6 +252,9 @@ ds_schema = resolve_dataset_schema(cfg)
 
 # Per dataset. Every value comes from earlier steps — see the ctx table under
 # "Value derivation" below for where each one is sourced. Leave unknown values as None.
+# GEO/SRA datasets: fill species, assay, data_type, specimen_count, access_type (and
+# creator only when there is no PMID) from geo['dataset_candidates'] where you have no
+# better value — prompts/geo_dataset_creation.md §5.
 n_direct_files, has_landing_link = populate_dataset_with_files(
     syn, files_folder.id, accession_id, repository, landing_url)   # prompts/repo_apis.md
 ctx = {
@@ -607,7 +615,7 @@ print(f"  Required: {schema_required(schema_props)}")
 
 Gather raw metadata comprehensively before normalizing. Dump into a flat `raw_metadata` dict.
 
-**GEO datasets** — fetch the full SOFT file (not brief):
+**GEO datasets** — when `collect_geo_dataset()` succeeded (`prompts/geo_dataset_creation.md`), each file record's `sample_metadata` and `raw_run` are already the per-file Tier 1 metadata. Use them, keyed by file name, and fetch the SOFT below only for fields they lack (e.g. `!Sample_extract_protocol_ch1`, `!Sample_data_processing`). Otherwise fetch the full SOFT file (not brief):
 ```python
 import httpx
 
@@ -948,7 +956,8 @@ if raw_data_folder:
         name=f'{repository}_{accession_id}_files',
         parentId=raw_folder_id
     ))
-    # Enumerate and create File entities (see prompts/repo_apis.md)
+    # Enumerate and create File entities (see prompts/repo_apis.md;
+    # GEO/SRA: prompts/geo_dataset_creation.md)
 
     # Create Dataset entity as direct child of the PROJECT
     import json
