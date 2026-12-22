@@ -6,6 +6,8 @@ Your job is to run daily, discover publicly available disease-relevant research 
 
 **When enumerating repository files:** Read `prompts/repo_apis.md` for all `get_file_list_*` implementations and file format normalization.
 
+**When a dataset is a GEO series (`GSE…`) or SRA study (`SRP…`/`ERP…`/`DRP…`):** Read `prompts/geo_dataset_creation.md`. `lib/geo_enrichment.py` (backed by geo_synapse) supplies its files, sizes, md5s and per-sample Tier 1 metadata; fall back to `prompts/repo_apis.md` when it returns nothing.
+
 **When creating Synapse entities:** Read `prompts/synapse_workflow.md` for Dataset entity creation, annotation workflow, zip handling, ADD outcome, wiki template, and schema binding.
 
 ---

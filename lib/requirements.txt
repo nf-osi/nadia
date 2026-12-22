@@ -7,3 +7,6 @@ anthropic>=0.40.0
 pandas>=2.0.0
 urllib3>=2.7.0
 jsonschema>=4.0
+# GEO/SRA enrichment (lib/geo_enrichment.py). Pinned: it calls the private helper
+# geo_synapse.geo_ftp._parse_series_suppl; tests check the API (test_geo_synapse_contract).
+geo-synapse @ git+https://github.com/sagebio-ada/geo_dataset_creation@e9a694997d3ba5348da5a3d3c37eaf898f352087

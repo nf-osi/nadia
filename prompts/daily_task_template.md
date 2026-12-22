@@ -174,7 +174,7 @@ For each approved group (max 50 write operations total):
 2. Folder hierarchy: `Raw Data/`, `Source Metadata/`
 3. For each dataset in the group:
    a. Create `{Repository}_{AccessionID}/` subfolder in `Raw Data/`
-   b. Enumerate individual file download URLs from the source repository (see CLAUDE.md "How to Get Direct Download URLs Per Repository")
+   b. Enumerate individual file download URLs from the source repository (see CLAUDE.md "How to Get Direct Download URLs Per Repository"). GEO series and SRA studies: call `collect_geo_dataset()` per `prompts/geo_dataset_creation.md`, and reuse its per-file sample metadata for annotation
    c. If ≤ 100 files and direct URLs available: create one `File` entity per file with `externalURL=<direct_download_url>`, `synapseStore=False`
    d. If > 100 files or controlled access: create one `ExternalLink` to the landing page
    e. Annotate the Dataset entity from the `PortalDatasetCandidate` schema via `annotate_dataset_entity()` (`prompts/synapse_workflow.md` → "Dataset Entity Annotations — Schema-Driven"). Resolve the schema once per run with `resolve_dataset_schema()`; record each report in `created_projects.json`

@@ -94,6 +94,7 @@ Each discovered publication becomes one Synapse project:
 ├── lib/
 │   ├── synapse_login.py   Synapse authentication helper
 │   ├── state_bootstrap.py Creates/retrieves agent state tables in Synapse
+│   ├── geo_enrichment.py  GEO/SRA file + per-sample metadata via geo_synapse (read-only)
 │   ├── keywords.yaml      Disease domain search terms and PubMed MeSH query
 │   ├── nf_keywords.yaml   Legacy NF/SWN search terms (superseded by keywords.yaml)
 │   └── settings.yaml      Runtime configuration
@@ -121,6 +122,8 @@ Each discovered publication becomes one Synapse project:
 ```bash
 pip install -r lib/requirements.txt
 ```
+
+`lib/requirements.txt` includes [geo_synapse](https://github.com/sagebio-ada/geo_dataset_creation), used for GEO/SRA datasets (`prompts/geo_dataset_creation.md`).
 
 ### Environment variables
 
