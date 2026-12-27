@@ -95,18 +95,20 @@ Write and run `{WORKSPACE_DIR}/discover_secondary.py`.
 
 Query these repositories with keywords from `config/keywords.yaml` (`search_terms`) for datasets published since `{{LOOKBACK_DATE}}`. For each result, check if it has a PMID or DOI that was already found in the primary path — if so, skip it (it's already covered). Only keep datasets with no associated publication yet.
 
+The `search_*()` helpers named below are in `prompts/repo_apis.md` → "Repository Search". A failed request or stale index is an error, not "0 results": count it in the run log and name the repository as not searched in the final summary.
+
 Repositories to query:
 - Zenodo (`https://zenodo.org/api/records`) — search `resource_type.type:dataset`
 - Figshare (`https://api.figshare.com/v2/articles/search`) — `item_type=3`
-- OSF (`https://api.osf.io/v2/nodes/`) — public projects
+- OSF — use `search_osf()`; do not filter on `date_created`
 - ArrayExpress/BioStudies (`https://www.ebi.ac.uk/biostudies/api/v1/search`)
 - PRIDE (`https://www.ebi.ac.uk/pride/ws/archive/v2/projects`)
 - MetaboLights (`https://www.ebi.ac.uk/metabolights/ws`)
-- NCI PDC (GraphQL — filter for disease types from `config/keywords.yaml`)
+- NCI PDC — use `search_pdc()`
 - **DataCite API** (`https://api.datacite.org/dois?query={term}&resource-type-id=dataset&page[size]=50`) — catches institutional and national repos not otherwise queryable (Science Data Bank, TIB, IFJ PAN, CORA, Dryad, University institutional repos, etc.). Filter `S-EPMC*` accessions as always.
-- **MassIVE** (`https://massive.ucsd.edu/ProteoSAFe/QueryDatasets?query={term}`) — proteomics datasets not already found via PRIDE
+- **MassIVE** — use `search_massive()`; proteomics datasets not already found via PRIDE
 - **NCI GDC** (`https://api.gdc.cancer.gov/cases?filters=...`) — filter by disease type and primary site from `config/keywords.yaml`
-- **Cell Image Library** (`https://cellimagelibrary.org/api/search?term={term}`) — microscopy image datasets
+- **Cell Image Library** — use `search_cil()` (there is no JSON API); microscopy image datasets
 
 For unpublished results, create publication groups with `pmid: null`, using the repository title as the publication title.
 
