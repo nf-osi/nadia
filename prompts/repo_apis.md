@@ -1,6 +1,96 @@
 # Repository File Enumeration APIs
 
-This file contains per-repository `get_file_list_*` implementations and the general file enumeration algorithm. Read this file when you need to enumerate files from any supported repository.
+This file contains per-repository `get_file_list_*` implementations and the general file enumeration algorithm. Read this file when you need to enumerate files from any supported repository. It also has the search helpers for repositories whose obvious query fails (OSF, MassIVE, NCI PDC, Cell Image Library).
+
+---
+
+## Repository Search — OSF, MassIVE, NCI PDC, Cell Image Library
+
+Use these helpers in Step 3 (secondary discovery). The obvious query for each of these four repositories fails or silently returns nothing (seen in the daily runs of 2026-12-21 to 2026-12-27; helpers checked against the live APIs on 2026-12-27).
+
+**An API error or a stale index is not "0 results".** These helpers raise on failure: catch per repository, count it in the run log `errors`, and list the repository as *not searched* in the final summary (Rule 5).
+
+```python
+import html, json, re
+import httpx
+
+def _matches(text: str, terms: list[str]) -> bool:
+    """Whole-word, case-insensitive match, so 'NF1' does not hit 'ZNF10'."""
+    return any(re.search(rf'(?<!\w){re.escape(t)}(?!\w)', text, re.I) for t in terms)
+
+def search_osf(terms: list[str], since_date: str) -> tuple[list[dict], str]:
+    """Returns (hits, newest_created). Filters on date_modified, NOT date_created.
+    If newest_created < since_date the OSF index is stale: new projects are
+    invisible, so log an error even though the request succeeded."""
+    base = 'https://api.osf.io/v2/nodes/'
+    r = httpx.get(base, params={'sort': '-date_created', 'page[size]': 1}, timeout=45)
+    r.raise_for_status()
+    newest = r.json()['data'][0]['attributes']['date_created'][:10]
+    hits = {}
+    for term in terms:
+        for field in ('title', 'description'):
+            url, params = base, {f'filter[{field}]': term, 'page[size]': 100,
+                                 'filter[date_modified][gte]': since_date}
+            while url:
+                r = httpx.get(url, params=params, timeout=45)
+                r.raise_for_status()
+                d = r.json()
+                for n in d['data']:
+                    a = n['attributes']
+                    # filter[] is a substring match; re-check on word boundaries
+                    if _matches(f"{a['title']} {a.get('description') or ''}", terms):
+                        hits[n['id']] = {'accession_id': n['id'], 'title': a['title'],
+                                         'created': a['date_created'][:10]}
+                url, params = d['links'].get('next'), None  # next already has the params
+    return list(hits.values()), newest
+
+def search_massive(terms: list[str], since_date: str) -> list[dict]:
+    """`query` must be a JSON object: a bare keyword returns HTTP 400. Default order is
+    oldest first, and keyword + sort returned 0 rows, so page newest-first and match locally."""
+    hits, offset = [], 0
+    while True:
+        r = httpx.get('https://massive.ucsd.edu/ProteoSAFe/QueryDatasets', timeout=45, params={
+            'pageSize': 100, 'offset': offset,
+            'query': json.dumps({'table_sort_history': 'createdMillis_dsc'})})
+        r.raise_for_status()
+        # Response is not always valid UTF-8, so r.json() can fail
+        rows = json.loads(r.content.decode('utf-8', 'replace'), strict=False)['row_data']
+        for x in rows:
+            if x['create_time'][:10] < since_date:
+                return hits
+            if _matches(json.dumps(x, ensure_ascii=False), terms):
+                hits.append({'accession_id': x['dataset'], 'title': x['title'],
+                             'created': x['create_time'][:10]})
+        if len(rows) < 100:
+            return hits
+        offset += 100
+
+def search_pdc(terms: list[str]) -> list[dict]:
+    """Args are offset/limit (offset_value/limit_value return HTTP 400). Records carry no
+    release date: dedupe against the state table instead of date-filtering."""
+    q = ('{ getPaginatedUIStudy(offset: 0, limit: 1000) { total uiStudies '
+         '{ pdc_study_id submitter_id_name disease_type primary_site } } }')
+    r = httpx.post('https://pdc.cancer.gov/graphql', json={'query': q}, timeout=45)
+    r.raise_for_status()
+    page = r.json()['data']['getPaginatedUIStudy']
+    if len(page['uiStudies']) < page['total']:
+        raise RuntimeError(f"PDC truncated: {len(page['uiStudies'])}/{page['total']}")
+    return [{'accession_id': s['pdc_study_id'], 'title': s['submitter_id_name'],
+             'disease_type': s['disease_type']}
+            for s in page['uiStudies'] if _matches(json.dumps(s), terms)]
+
+def search_cil(term: str) -> tuple[int, list[str]]:
+    """No JSON API (/api/search is a 404); parse the website search. Returns
+    (total, image IDs on page 1 only). Hits carry no date, so an unseen ID is not
+    necessarily new: read "datePublished" from the /images/{id} page JSON-LD."""
+    r = httpx.get('https://www.cellimagelibrary.org/images', timeout=45,
+                  params={'k': term, 'simple_search': 'Search'})
+    r.raise_for_status()
+    m = re.search(r'\(([\d,]+) results?\)', html.unescape(r.text))
+    if not m:
+        raise RuntimeError('CIL: result count not found; page layout changed')
+    return int(m[1].replace(',', '')), sorted(set(re.findall(r'/images/(\d+)', r.text)))
+```
 
 ---
 
